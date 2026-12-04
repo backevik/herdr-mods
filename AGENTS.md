@@ -6,7 +6,7 @@ Personal mods for the [Herdr desktop app](https://herdr.dev) (herdr-app).
 
 - `<mod>/`: one folder per mod, in the herdr.dev/mods format: `<mod>/mods/<name>/` (`main.js`, `mod.json`, assets; same shape as `~/.config/herdr-app/mods/<name>/`), `<mod>/keys.json`, `<mod>/preview.png`, `<mod>/README.md`, and a `<mod>/RECIPE.md` before publishing.
 - `keys.json`: bindings to merge into `~/.config/herdr-app/keys.json`. Never overwrite the user's file.
-- `install.sh`: symlinks each `*/mods/<name>/` into `~/.config/herdr-app/mods/`. herdr-app follows the symlink, but on 0.1.13 it doesn't always reload on save (restart the copy: change its block's `props`, or switch layouts), and a symlinked mod's own SVGs don't draw (use `mods/workspace-chrome/*.svg`). Symlinking single files makes the mod fail to load.
+- `install.sh`: symlinks each `*/mods/<name>/` into `~/.config/herdr-app/mods/`. herdr-app follows the symlink, but it doesn't always reload on save. Restart the copy: switch layouts (`herdr-app do layout.switch '{"name":"main"}'`, then back); changing the block's `props` worked once only on 0.1.18. A symlinked mod's own SVGs draw on 0.1.18 (verified 2026-12-04; they did not on 0.1.13). Symlinking single files makes the mod fail to load.
 - `check.sh`: everything CI runs, plus `herdr-app check` per mod and a warning when `types/gpui-kit.d.ts` is stale. Run it after every change.
 - `<mod>/mods/<name>/logic.js`: the mod's decisions, no `herdr`/`gpui-*` imports, pure functions (pass `now` and live facts like "in use" in). `main.js` gathers facts and draws. Anything worth testing goes in `logic.js`.
 - `<mod>/test/*.test.js`: `node:test` tests of `logic.js`. Outside the mod folder so they aren't installed.
@@ -56,3 +56,15 @@ Claude, Cursor and OpenCode Go plan usage: a status-bar strip (`props.view: "bar
 - A provider is one adapter in `providers.js` (`{id, name, login, read(now)}`) plus a response parser in `logic.js` returning `Meter`s. `counts: false` for overflow and side products (on-demand, extra usage, Grok Bot): shown, never the headline.
 - Endpoints: OpenCode `zen/go/v1/usage` (its own client uses it); Cursor `cursor.com/api/usage-summary` and `dashboard/get-sand-usage-status`, Claude `api/oauth/usage` (both undocumented). Prior art and endpoint details: [CodexBar](https://github.com/steipete/CodexBar) (`docs/claude.md`, `docs/cursor.md`, `docs/opencode.md`), [ccstatusline](https://github.com/sirmalloc/ccstatusline) (`src/utils/usage-fetch.ts`), opencode's `packages/core/src/usage-limits.ts`.
 - Only numbers go to `shared("plan-usage.cache")`. The bar polls at most every 5 minutes (Claude 429s on more).
+
+### worktree-status (`worktree-status/`)
+
+A sidebar block (in `sidebar-lists` of a cloned layout, between `spaces` and `agents`) that groups worktree spaces into On hold, In progress, Testing, In review and Done. Set by hand with drag and drop. Rows also show the open PR (number link, CI and review icons) and remote agents (herdr-core) that work for the worktree.
+
+- A worktree space is one whose `folder` matches `/.herdr/worktrees/<repo>/<checkout>`. Key: `<machine or "">|<repo>/<checkout>`, so the status outlives the space.
+- The board is `shared("worktree-status.board")`: `{ [status]: key[] }`, the order inside each group. Unknown keys go to `progress`. Fold state is per copy in `localStorage`.
+- Drag uses the same mouse down/move/up pattern as the shipped `spaces` mod. A drop on a row inserts before it; a drop on a header appends. Row and header `mouse_up` handlers stop propagation; the list's own `mouse_up` clears a drag released elsewhere.
+- On start, local keys whose folder is gone are pruned (`logic.prune`).
+- PR markers: branch from `git symbolic-ref` per local worktree, then one `gh api graphql` per repo with an aliased `pullRequests(headRefName:$bN, states:[OPEN])` per branch (`logic.prQuery`, branches as variables). `gh pr list --json` has no merge-queue field; GraphQL `isInMergeQueue` does. Merge queue wins over the CI rollup. Refetch when the worktree set changes and every 60 s while `window()?.active` (`window()` is null under `herdr-app check`). The title row's `↻` (`refresh()`) forces a look. The PR line (`prLine`) shows only when there is an open PR; `#<number>` stops mouse down/up propagation so it neither drags nor selects the row, then `cx.open_url`.
+- Icons: the mod's own Lucide SVGs in `icons/` (ISC, `icons/LICENSE`), from the `lucide-static` npm package. A circle is CI, a person is review.
+- Remote agents: `hc ls --json` every 5 s, `logic.remotes`. Only `working` and `blocked` remote terminals count. Owner: nearest local ancestor by `parent` whose `cwd` is inside a worktree (`checkoutIn`); finished parents are not listed (not even with `--all`), so the fallback is the space name in the agent's `where`, matched to a local worktree space name. Shown as a server icon after the local spinner.
